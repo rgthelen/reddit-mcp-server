@@ -10,16 +10,32 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { initializeRedditClient } from "./client/reddit-client";
 import * as tools from "./tools";
-import dotenv from "dotenv";
-
-// Load environment variables
-dotenv.config();
+// Load environment variables from .env file if it exists
+try {
+  const fs = require('fs');
+  const path = require('path');
+  const envPath = path.join(__dirname, '..', '.env');
+  if (fs.existsSync(envPath)) {
+    const envContent = fs.readFileSync(envPath, 'utf8');
+    envContent.split('\n').forEach((line: string) => {
+      const [key, ...valueParts] = line.split('=');
+      if (key && valueParts.length > 0) {
+        const value = valueParts.join('=').trim();
+        if (!process.env[key]) {
+          process.env[key] = value;
+        }
+      }
+    });
+  }
+} catch {
+  // Silently ignore if .env doesn't exist
+}
 
 class RedditServer {
   private server: Server;
 
   constructor() {
-    console.log("[Setup] Initializing Reddit Server...");
+    console.error("[Setup] Initializing Reddit Server...");
 
     // Initialize the Reddit client
     this.initializeRedditClient();
@@ -49,9 +65,9 @@ class RedditServer {
   private initializeRedditClient() {
     const clientId = process.env.REDDIT_CLIENT_ID;
     const clientSecret = process.env.REDDIT_CLIENT_SECRET;
-    const userAgent = process.env.REDDIT_USER_AGENT || "RedditMCPServer/0.1.0";
     const username = process.env.REDDIT_USERNAME;
     const password = process.env.REDDIT_PASSWORD;
+    const userAgent = process.env.REDDIT_USER_AGENT || `RedditMCPServer/1.0.0 by ${username || 'anonymous'}`;
 
     if (!clientId || !clientSecret) {
       console.error(
@@ -69,11 +85,11 @@ class RedditServer {
         password,
       });
 
-      console.log("[Setup] Reddit client initialized");
+      console.error("[Setup] Reddit client initialized");
       if (username && password) {
-        console.log(`[Setup] Authenticated as user: ${username}`);
+        console.error(`[Setup] Authenticated as user: ${username}`);
       } else {
-        console.log(
+        console.error(
           "[Setup] Running in read-only mode (no user authentication)"
         );
       }
@@ -227,6 +243,42 @@ class RedditServer {
             required: ["post_id", "content"],
           },
         },
+        {
+          name: "edit_post",
+          description: "Edit an existing Reddit post (only self/text posts can be edited)",
+          inputSchema: {
+            type: "object",
+            properties: {
+              post_id: {
+                type: "string",
+                description: "The ID of the post to edit",
+              },
+              new_content: {
+                type: "string",
+                description: "The new content for the post",
+              },
+            },
+            required: ["post_id", "new_content"],
+          },
+        },
+        {
+          name: "edit_comment",
+          description: "Edit an existing Reddit comment",
+          inputSchema: {
+            type: "object",
+            properties: {
+              comment_id: {
+                type: "string",
+                description: "The ID of the comment to edit",
+              },
+              new_content: {
+                type: "string",
+                description: "The new content for the comment",
+              },
+            },
+            required: ["comment_id", "new_content"],
+          },
+        },
       ],
     }));
 
@@ -235,7 +287,7 @@ class RedditServer {
         const toolName = request.params.name;
         const toolParams = request.params.arguments || {};
 
-        console.log(`[Request] Tool call: ${toolName}`, toolParams);
+        console.error(`[Request] Tool call: ${toolName}`, toolParams);
 
         switch (toolName) {
           case "test_reddit_mcp_server":
@@ -292,6 +344,22 @@ class RedditServer {
               }
             );
 
+          case "edit_post":
+            return await tools.editPost(
+              toolParams as {
+                post_id: string;
+                new_content: string;
+              }
+            );
+
+          case "edit_comment":
+            return await tools.editComment(
+              toolParams as {
+                comment_id: string;
+                new_content: string;
+              }
+            );
+
           default:
             throw new McpError(
               ErrorCode.MethodNotFound,
@@ -316,7 +384,7 @@ class RedditServer {
   async run() {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.log("[Server] Server is running");
+    console.error("[Server] Server is running");
   }
 }
 

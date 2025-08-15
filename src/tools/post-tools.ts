@@ -17,7 +17,7 @@ export async function getRedditPost(params: {
   }
 
   try {
-    console.log(`[Tool] Getting post ${post_id} from r/${subreddit}`);
+    console.error(`[Tool] Getting post ${post_id} from r/${subreddit}`);
     const post = await client.getPost(post_id, subreddit);
     const formattedPost = formatPostInfo(post);
 
@@ -88,7 +88,7 @@ export async function getTopPosts(params: {
   }
 
   try {
-    console.log(`[Tool] Getting top posts from r/${subreddit}`);
+    console.error(`[Tool] Getting top posts from r/${subreddit}`);
     const posts = await client.getTopPosts(subreddit, time_filter, limit);
     const formattedPosts = posts.map(formatPostInfo);
 
@@ -145,7 +145,7 @@ export async function createPost(params: {
   }
 
   try {
-    console.log(
+    console.error(
       `[Tool] Creating ${is_self ? "text" : "link"} post in r/${subreddit}`
     );
     const post = await client.createPost(subreddit, title, content, is_self);
@@ -194,7 +194,7 @@ export async function replyToPost(params: {
   }
 
   try {
-    console.log(`[Tool] Replying to post ${post_id}`);
+    console.error(`[Tool] Replying to post ${post_id}`);
     const comment = await client.replyToPost(post_id, content);
     const formattedComment = formatCommentInfo(comment);
 
@@ -221,6 +221,103 @@ Your reply has been successfully posted.
     throw new McpError(
       ErrorCode.InternalError,
       `Failed to reply to post: ${error}`
+    );
+  }
+}
+
+export async function editPost(params: {
+  post_id: string;
+  new_content: string;
+}) {
+  const { post_id, new_content } = params;
+  const client = getRedditClient();
+
+  if (!client) {
+    throw new McpError(
+      ErrorCode.InternalError,
+      "Reddit client not initialized"
+    );
+  }
+
+  try {
+    console.error(`[Tool] Editing post ${post_id}`);
+    const post = await client.editPost(post_id, new_content);
+    const formattedPost = formatPostInfo(post);
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: `
+# Post Edited Successfully
+
+## Post Details
+- Title: ${formattedPost.title}
+- Subreddit: r/${formattedPost.subreddit}
+- Type: ${formattedPost.type}
+- Link: ${formattedPost.links.fullPost}
+
+## New Content
+${new_content}
+
+Your post has been successfully edited.
+          `,
+        },
+      ],
+    };
+  } catch (error) {
+    console.error(`[Error] Error editing post: ${error}`);
+    throw new McpError(
+      ErrorCode.InternalError,
+      `Failed to edit post: ${error}`
+    );
+  }
+}
+
+export async function editComment(params: {
+  comment_id: string;
+  new_content: string;
+}) {
+  const { comment_id, new_content } = params;
+  const client = getRedditClient();
+
+  if (!client) {
+    throw new McpError(
+      ErrorCode.InternalError,
+      "Reddit client not initialized"
+    );
+  }
+
+  try {
+    console.error(`[Tool] Editing comment ${comment_id}`);
+    const comment = await client.editComment(comment_id, new_content);
+    const formattedComment = formatCommentInfo(comment);
+
+    return {
+      content: [
+        {
+          type: "text",
+          text: `
+# Comment Edited Successfully
+
+## Comment Details
+- Author: u/${formattedComment.author}
+- Subreddit: r/${formattedComment.context.subreddit}
+- Link: ${formattedComment.link}
+
+## New Content
+${new_content}
+
+Your comment has been successfully edited.
+          `,
+        },
+      ],
+    };
+  } catch (error) {
+    console.error(`[Error] Error editing comment: ${error}`);
+    throw new McpError(
+      ErrorCode.InternalError,
+      `Failed to edit comment: ${error}`
     );
   }
 }

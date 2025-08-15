@@ -60,14 +60,14 @@ export class RedditClient {
       const authData = new URLSearchParams();
 
       if (this.username && this.password) {
-        console.log(
+        console.error(
           `[Auth] Authenticating with user credentials for ${this.username}`
         );
         authData.append("grant_type", "password");
         authData.append("username", this.username);
         authData.append("password", this.password);
       } else {
-        console.log(
+        console.error(
           "[Auth] Authenticating with client credentials (read-only)"
         );
         authData.append("grant_type", "client_credentials");
@@ -91,7 +91,7 @@ export class RedditClient {
         "Authorization"
       ] = `Bearer ${this.accessToken}`;
 
-      console.log("[Auth] Successfully authenticated with Reddit API");
+      console.error("[Auth] Successfully authenticated with Reddit API");
     } catch (error) {
       console.error("[Auth] Authentication error:", error);
       throw new Error("Failed to authenticate with Reddit API");
@@ -286,6 +286,13 @@ export class RedditClient {
       params.append("kind", kind);
       params.append("title", title);
       params.append(isSelf ? "text" : "url", content);
+      params.append("api_type", "json");
+
+      console.error(`[CreatePost] Submitting to /api/submit with params:`, {
+        sr: subreddit,
+        kind,
+        title: title.substring(0, 50) + "...",
+      });
 
       const response = await this.api.post("/api/submit", params, {
         headers: {
@@ -293,16 +300,45 @@ export class RedditClient {
         },
       });
 
-      if (response.data.success) {
-        // Get the newly created post
-        const postId = response.data.data.id;
-        return await this.getPost(postId);
+      console.error(`[CreatePost] Response status:`, response.status);
+
+      // Reddit returns data in json.data structure when api_type=json
+      if (response.data?.json?.data?.id) {
+        const postId = response.data.json.data.id;
+        const postUrl = response.data.json.data.url;
+        console.error(`[CreatePost] Post created with ID: ${postId}`);
+        console.error(`[CreatePost] Post URL: ${postUrl}`);
+        
+        // Extract the post ID from the response and return a formatted post
+        return {
+          id: postId,
+          title: title,
+          author: this.username!,
+          subreddit: subreddit,
+          selftext: isSelf ? content : "",
+          url: isSelf ? postUrl : content,
+          score: 1,
+          upvoteRatio: 1.0,
+          numComments: 0,
+          createdUtc: Date.now() / 1000,
+          over18: false,
+          spoiler: false,
+          edited: false,
+          isSelf: isSelf,
+          linkFlairText: undefined,
+          permalink: postUrl.replace("https://www.reddit.com", ""),
+        };
+      } else if (response.data?.json?.errors?.length > 0) {
+        const errors = response.data.json.errors;
+        console.error(`[CreatePost] Reddit API errors:`, errors);
+        throw new Error(`Reddit API error: ${errors.map((e: any[]) => e.join(": ")).join(", ")}`);
       } else {
-        throw new Error("Failed to create post");
+        console.error(`[CreatePost] Unexpected response:`, response.data);
+        throw new Error("Failed to create post - unexpected response format");
       }
-    } catch (error) {
-      console.error(`[Error] Failed to create post in ${subreddit}:`, error);
-      throw new Error(`Failed to create post in ${subreddit}`);
+    } catch (error: any) {
+      console.error(`[Error] Failed to create post in ${subreddit}:`, error.response?.data || error);
+      throw new Error(`Failed to create post in ${subreddit}: ${error.message}`);
     }
   }
 
@@ -324,15 +360,21 @@ export class RedditClient {
     }
 
     try {
-      if (!(await this.checkPostExists(postId))) {
+      // Ensure post ID doesn't have t3_ prefix
+      const cleanPostId = postId.replace(/^t3_/, '');
+      
+      if (!(await this.checkPostExists(cleanPostId))) {
         throw new Error(
-          `Post with ID ${postId} does not exist or is not accessible`
+          `Post with ID ${cleanPostId} does not exist or is not accessible`
         );
       }
 
       const params = new URLSearchParams();
-      params.append("thing_id", `t3_${postId}`);
+      params.append("thing_id", `t3_${cleanPostId}`);
       params.append("text", content);
+      params.append("api_type", "json");
+
+      console.error(`[ReplyToPost] Replying to post t3_${cleanPostId}`);
 
       const response = await this.api.post("/api/comment", params, {
         headers: {
@@ -340,24 +382,156 @@ export class RedditClient {
         },
       });
 
+      console.error(`[ReplyToPost] Response status:`, response.status);
+
       // Extract comment data from response
-      const commentData = response.data;
-      return {
-        id: commentData.id,
-        author: this.username,
-        body: content,
-        score: 1,
-        controversiality: 0,
-        subreddit: commentData.subreddit,
-        submissionTitle: commentData.link_title,
-        createdUtc: Date.now() / 1000,
-        edited: false,
-        isSubmitter: false,
-        permalink: commentData.permalink,
-      };
-    } catch (error) {
-      console.error(`[Error] Failed to reply to post ${postId}:`, error);
-      throw new Error(`Failed to reply to post ${postId}`);
+      if (response.data?.json?.data?.things?.[0]?.data) {
+        const commentData = response.data.json.data.things[0].data;
+        console.error(`[ReplyToPost] Comment created with ID: ${commentData.id}`);
+        
+        return {
+          id: commentData.id,
+          author: this.username!,
+          body: content,
+          score: 1,
+          controversiality: 0,
+          subreddit: commentData.subreddit,
+          submissionTitle: "",
+          createdUtc: Date.now() / 1000,
+          edited: false,
+          isSubmitter: false,
+          permalink: commentData.permalink || `/r/${commentData.subreddit}/comments/${cleanPostId}/_/${commentData.id}`,
+        };
+      } else if (response.data?.json?.errors?.length > 0) {
+        const errors = response.data.json.errors;
+        console.error(`[ReplyToPost] Reddit API errors:`, errors);
+        throw new Error(`Reddit API error: ${errors.map((e: any[]) => e.join(": ")).join(", ")}`);
+      } else {
+        console.error(`[ReplyToPost] Unexpected response:`, response.data);
+        throw new Error("Failed to create comment - unexpected response format");
+      }
+    } catch (error: any) {
+      console.error(`[Error] Failed to reply to post ${postId}:`, error.response?.data || error);
+      throw new Error(`Failed to reply to post ${postId}: ${error.message}`);
+    }
+  }
+
+  async editPost(postId: string, newContent: string): Promise<RedditPost> {
+    await this.authenticate();
+
+    if (!this.username || !this.password) {
+      throw new Error("User authentication required for editing posts");
+    }
+
+    try {
+      // Ensure post ID has t3_ prefix for edit endpoint
+      const fullPostId = postId.startsWith('t3_') ? postId : `t3_${postId}`;
+      
+      const params = new URLSearchParams();
+      params.append("thing_id", fullPostId);
+      params.append("text", newContent);
+      params.append("api_type", "json");
+
+      console.error(`[EditPost] Editing post ${fullPostId}`);
+
+      const response = await this.api.post("/api/editusertext", params, {
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      });
+
+      console.error(`[EditPost] Response status:`, response.status);
+
+      if (response.data?.json?.data?.things?.[0]?.data) {
+        const postData = response.data.json.data.things[0].data;
+        console.error(`[EditPost] Post edited successfully`);
+        
+        return {
+          id: postData.id || postId.replace('t3_', ''),
+          title: postData.title || "",
+          author: postData.author || this.username!,
+          subreddit: postData.subreddit || "",
+          selftext: postData.selftext || newContent,
+          url: postData.url || "",
+          score: postData.score || 0,
+          upvoteRatio: postData.upvote_ratio || 1,
+          numComments: postData.num_comments || 0,
+          createdUtc: postData.created_utc || Date.now() / 1000,
+          over18: postData.over18 || false,
+          spoiler: postData.spoiler || false,
+          edited: true,
+          isSelf: true,
+          linkFlairText: postData.link_flair_text,
+          permalink: postData.permalink || "",
+        };
+      } else if (response.data?.json?.errors?.length > 0) {
+        const errors = response.data.json.errors;
+        console.error(`[EditPost] Reddit API errors:`, errors);
+        throw new Error(`Reddit API error: ${errors.map((e: any[]) => e.join(": ")).join(", ")}`);
+      } else {
+        console.error(`[EditPost] Unexpected response:`, response.data);
+        throw new Error("Failed to edit post - unexpected response format");
+      }
+    } catch (error: any) {
+      console.error(`[Error] Failed to edit post ${postId}:`, error.response?.data || error);
+      throw new Error(`Failed to edit post ${postId}: ${error.message}`);
+    }
+  }
+
+  async editComment(commentId: string, newContent: string): Promise<RedditComment> {
+    await this.authenticate();
+
+    if (!this.username || !this.password) {
+      throw new Error("User authentication required for editing comments");
+    }
+
+    try {
+      // Ensure comment ID has t1_ prefix for edit endpoint
+      const fullCommentId = commentId.startsWith('t1_') ? commentId : `t1_${commentId}`;
+      
+      const params = new URLSearchParams();
+      params.append("thing_id", fullCommentId);
+      params.append("text", newContent);
+      params.append("api_type", "json");
+
+      console.error(`[EditComment] Editing comment ${fullCommentId}`);
+
+      const response = await this.api.post("/api/editusertext", params, {
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      });
+
+      console.error(`[EditComment] Response status:`, response.status);
+
+      if (response.data?.json?.data?.things?.[0]?.data) {
+        const commentData = response.data.json.data.things[0].data;
+        console.error(`[EditComment] Comment edited successfully`);
+        
+        return {
+          id: commentData.id || commentId.replace('t1_', ''),
+          author: commentData.author || this.username!,
+          body: commentData.body || newContent,
+          score: commentData.score || 1,
+          controversiality: commentData.controversiality || 0,
+          subreddit: commentData.subreddit || "",
+          submissionTitle: "",
+          createdUtc: commentData.created_utc || Date.now() / 1000,
+          edited: true,
+          isSubmitter: commentData.is_submitter || false,
+          permalink: commentData.permalink || "",
+        };
+      } else if (response.data?.json?.errors?.length > 0) {
+        const errors = response.data.json.errors;
+        console.error(`[EditComment] Reddit API errors:`, errors);
+        throw new Error(`Reddit API error: ${errors.map((e: any[]) => e.join(": ")).join(", ")}`);
+      } else {
+        console.error(`[EditComment] Unexpected response:`, response.data);
+        throw new Error("Failed to edit comment - unexpected response format");
+      }
+    } catch (error: any) {
+      console.error(`[Error] Failed to edit comment ${commentId}:`, error.response?.data || error);
+      throw new Error(`Failed to edit comment ${commentId}: ${error.message}`);
     }
   }
 }
